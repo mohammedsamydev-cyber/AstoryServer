@@ -655,6 +655,8 @@ namespace
         {
             mov   ecx, [ebp - DEAD_PUSER]
             mov   dword ptr [ecx + 0x4F], 1            // «мёртв» (репродукция)
+            push  ebp                                  // P130 (log-only): frame of SendCharDead
+            call  P130_OnDeath
             mov   ecx, [ebp - DEAD_PUSER]
             cmp   dword ptr [ecx + OFF_EXCH_FLAG], 0
             je    done
