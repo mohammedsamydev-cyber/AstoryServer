@@ -3,6 +3,8 @@
 // persisted to ConfigSet\pk_points_<exe>.txt (name=points). NO gameplay change, NO packets sent. Mode is always log-only.
 // Hooks: shared P73 user tick (P130_OnUserTick), P73 conn flag (P130_OnConnFlag),
 // death point 0x004CB5D8 owned by P44 (needs [P44_ExchangeIntegrity] DeathCancelExchange=1; P44 stub calls P130_OnDeath).
+// Stage 3: P131_PkNameSync reads the shadow map and receives change/enter events via
+// P130_PkSetCallbacks / P130_PkForEach (declared in Patches.h); P130 itself stays log-only.
 #include "Patches.h"
 #include "../SrvApi.h"
 #include "../Hook.h"
@@ -10,6 +12,8 @@
 #include "../Config.h"
 #include <map>
 #include <string>
+#include <vector>
+#include <utility>
 #include <stdio.h>
 #include <stdlib.h>
 #include <wchar.h>
@@ -67,6 +71,51 @@ namespace
         memcpy(dst, user + Srv::kOffCharName, 20);
         dst[20] = 0;
     }
+
+    // P131 (stage 3, name colours) hooks in here: change/enter events, read API.
+    PFN_P130_PkChange g_onChange = nullptr;
+    PFN_P130_PkEnter  g_onEnter  = nullptr;
+}
+
+extern "C" void __stdcall P130_PkSetCallbacks(PFN_P130_PkChange onChange, PFN_P130_PkEnter onEnter)
+{
+    g_onChange = onChange;
+    g_onEnter = onEnter;
+}
+
+extern "C" int __stdcall P130_PkActive()
+{
+    return (int)g_enabled;
+}
+
+extern "C" int __stdcall P130_PkQuery(const char* name)
+{
+    if (!name || !g_csReady || !g_pts) { return 0; }
+    EnterCriticalSection(&g_cs);
+    int v = 0;
+    std::map<std::string, int>::const_iterator it = g_pts->find(name);
+    if (it != g_pts->end()) { v = it->second; }
+    LeaveCriticalSection(&g_cs);
+    return v;
+}
+
+// Snapshot under the lock, invoke the visitor AFTER it (send code may be slow).
+extern "C" int __stdcall P130_PkForEach(PFN_P130_PkVisit cb, void* ctx)
+{
+    if (!cb || !g_csReady || !g_pts) { return 0; }
+    std::vector<std::pair<std::string, int> > snap;
+    EnterCriticalSection(&g_cs);
+    snap.reserve(g_pts->size());
+    for (std::map<std::string, int>::const_iterator it = g_pts->begin(); it != g_pts->end(); ++it)
+    {
+        snap.push_back(*it);
+    }
+    LeaveCriticalSection(&g_cs);
+    for (size_t i = 0; i < snap.size(); ++i)
+    {
+        cb(snap[i].first.c_str(), snap[i].second, ctx);
+    }
+    return (int)snap.size();
 }
 
 extern "C" void __stdcall P130_OnConnFlag(int slot, int flag)
@@ -80,13 +129,14 @@ extern "C" void __stdcall P130_OnConnFlag(int slot, int flag)
 
 extern "C" void __stdcall P130_OnUserTick(void* mgr, int userNum, BYTE* user)
 {
-    (void)mgr;
     if (!g_enabled || !user || userNum < 0 || userNum >= kSlots) { return; }
     bool held = false;
+    bool entered = false;      // fresh login / slot reuse: P131 wants a full sync to this user
+    int  changedTo = -1;       // decay moved points: P131 wants a broadcast
+    char nm[24] = "";
     __try
     {
         if (*(const DWORD*)(user + Srv::kOffOnlineState) != 1) { return; }   // offline time does not count
-        char nm[24];
         CopyName(nm, user);
         if (!nm[0]) { return; }
         const DWORD now = GetTickCount();
@@ -95,6 +145,7 @@ extern "C" void __stdcall P130_OnUserTick(void* mgr, int userNum, BYTE* user)
         if (strcmp(s.name, nm) != 0 || s.last == 0)
         {
             strcpy_s(s.name, nm); s.secs = 0; s.last = now;
+            entered = true;
         }
         else
         {
@@ -110,7 +161,7 @@ extern "C" void __stdcall P130_OnUserTick(void* mgr, int userNum, BYTE* user)
                     int& p = (*g_pts)[nm];
                     if (p > 0)
                     {
-                        const int before = p; p--; g_dirty = true;
+                        const int before = p; p--; g_dirty = true; changedTo = p;
                         Log::Line(L"P130 PK DECAY (log-only, shadow) char=%hs slot=%d %d -> %d", nm, userNum, before, p);
                     }
                 }
@@ -118,6 +169,9 @@ extern "C" void __stdcall P130_OnUserTick(void* mgr, int userNum, BYTE* user)
         }
         if (g_dirty && now - g_lastSave > 60000) { g_lastSave = now; SaveFileLocked(); }
         LeaveCriticalSection(&g_cs); held = false;
+        // P131 notifications OUTSIDE the critical section (send code may block).
+        if (entered && g_onEnter) { g_onEnter(mgr, userNum, nm); }
+        if (changedTo >= 0 && g_onChange) { g_onChange(mgr, nm, changedTo); }
     }
     __except (EXCEPTION_EXECUTE_HANDLER)
     {
@@ -167,6 +221,7 @@ extern "C" void __stdcall P130_OnDeath(BYTE* ebp)
         const int after = p;
         LeaveCriticalSection(&g_cs);
         Log::Line(L"P130 DEATH victim=%d(%hs) killer=%d(%hs) mode=0x%02X -> PK +%d (log-only, shadow) %d -> %d", victim, vn, killer, kn, mode, g_ptKill, before, after);
+        if (g_onChange) { g_onChange(mgr, kn, after); }   // P131: outside the critical section
     }
     __except (EXCEPTION_EXECUTE_HANDLER)
     {
