@@ -1057,6 +1057,12 @@ PatchResult P128_EventBadgeAll();
 extern "C" void __stdcall P128_OnUserTick(void* mgr, int userNum, BYTE* user);   // из P73_OnCheckUser (UserTick)
 extern "C" void __stdcall P128_OnConnFlag(int slot, int flag);                    // из P73_OnConnFlag (разрыв / новое соединение)
 bool P128_Applied();
+
+// P130: PK points, LOG-ONLY stage (shadow points, decay, file persistence; no gameplay change).
+PatchResult P130_PkPointsLog();
+extern "C" void __stdcall P130_OnUserTick(void* mgr, int userNum, BYTE* user);   // from P73_OnCheckUser
+extern "C" void __stdcall P130_OnConnFlag(int slot, int flag);                    // from P73_OnConnFlag
+extern "C" void __stdcall P130_OnDeath(BYTE* ebp);                                // from the P44 death stub (frame of sub_4CB480)
 // ★ P129 (А6.12, 22.11.2026): журнал и заглушка чата (AstoryServer/Docs/GameServer/chat-log-p129.md). Точка — общий гейт P47
 //   (P47_OperatorGate зовёт P129_ChatGate ЧЕТВЁРТЫМ, после P55/P64/P69; 0 — обработчик не вызывать) и площадки крика предметом.
 //   P129_GateWanted — P47 ставит стаб 0x42AB4F и при OperatorGmFlag=0, если P129 включён (читает ini сам).

@@ -606,6 +606,8 @@ namespace
         //   (chat.mute, нотис 3113). Точка — общий гейт P47 0x42AB4F (ПОСЛЕ P47: проверяет, что стаб стоит) + площадки крика предметом.
         //   Документ: GameServer/chat-log-p129.md.
         { L"P129_ChatLog", L"журнал чата (все каналы клиента) и заглушка чата на срок (Mode=0 — только журнал)", P129_ChatLog },
+        // P130: PK points, log-only stage (shadow points + decay + file; needs P44 DeathCancelExchange=1 for kill logging).
+        { L"P130_PkPointsLog", L"PK points: log-only stage (no gameplay change)", P130_PkPointsLog },
         // ★ P22 (DBManager: старшая половина маски славы) ЖИВЁТ В ОТДЕЛЬНОЙ DLL.
         //   30.08.2026: попытка держать его здесь оказалась архитектурной ошибкой —
         //   эта DLL грузится в GameServer, и при подстановке её в DBManager она
