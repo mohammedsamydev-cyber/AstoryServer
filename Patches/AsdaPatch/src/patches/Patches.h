@@ -1063,6 +1063,20 @@ PatchResult P130_PkPointsLog();
 extern "C" void __stdcall P130_OnUserTick(void* mgr, int userNum, BYTE* user);   // from P73_OnCheckUser
 extern "C" void __stdcall P130_OnConnFlag(int slot, int flag);                    // from P73_OnConnFlag
 extern "C" void __stdcall P130_OnDeath(BYTE* ebp);                                // from the P44 death stub (frame of sub_4CB480)
+
+// P130 <-> P131 API (PK stage 3): P131 reads the shadow points and gets change/enter events.
+// All callbacks fire OUTSIDE the P130 critical section; names are cp1251, 20 bytes max, NUL-terminated.
+typedef void (__stdcall *PFN_P130_PkChange)(void* mgr, const char* name, int points);
+typedef void (__stdcall *PFN_P130_PkEnter)(void* mgr, int userNum, const char* name);
+typedef void (__stdcall *PFN_P130_PkVisit)(const char* name, int points, void* ctx);
+extern "C" void __stdcall P130_PkSetCallbacks(PFN_P130_PkChange onChange, PFN_P130_PkEnter onEnter);
+extern "C" int  __stdcall P130_PkActive();                                   // 1 when the shadow points map is live
+extern "C" int  __stdcall P130_PkQuery(const char* name);                    // points of one char (0 when unknown)
+extern "C" int  __stdcall P130_PkForEach(PFN_P130_PkVisit cb, void* ctx);    // snapshot iteration; returns entry count
+
+// P131: PK stage 3 - send PK points to clients (opcode 6562) so the client colours names by them.
+// UNTESTED. Needs P130 applied (points source). Mode=0: log only, Mode=1: actually send.
+PatchResult P131_PkNameSync();
 // ★ P129 (А6.12, 22.11.2026): журнал и заглушка чата (AstoryServer/Docs/GameServer/chat-log-p129.md). Точка — общий гейт P47
 //   (P47_OperatorGate зовёт P129_ChatGate ЧЕТВЁРТЫМ, после P55/P64/P69; 0 — обработчик не вызывать) и площадки крика предметом.
 //   P129_GateWanted — P47 ставит стаб 0x42AB4F и при OperatorGmFlag=0, если P129 включён (читает ini сам).
