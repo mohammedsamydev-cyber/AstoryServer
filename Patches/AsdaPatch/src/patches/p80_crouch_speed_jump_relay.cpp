@@ -71,6 +71,11 @@ namespace
     int g_crouchStatus = 4;     // CrouchStatus: статус хода 4006 @+3 приседа (2..8; 2 = обычный бег — запрещено)
     int g_relayOn      = 0;     // 1 — RelayWhileMoving задан
     int g_relayCode    = 131;   // RelayWhileMoving: код 4024, рассылаемый соседям и в ходу (100…400), 0 — выкл
+    // ★ СПРИНТ (запрос пользователя 30.11.2026, НЕ ПРОВЕРЕНО НА СТЕНДЕ): статус хода 4006 @+3 == SprintStatus (8) умножает скорость на
+    //   SprintMulPermille/1000 в той же площадке RecalcMoveSpeed. Статус 8 сток принимает (2/4/6/8), NpcServer считает 8 «идёт».
+    int   g_sprintOn     = 0;       // SprintEnable: 1 — статус SprintStatus умножает скорость
+    int   g_sprintStatus = 8;       // SprintStatus: статус хода 4006 @+3 спринта
+    float g_sprintMul    = 1.5f;    // SprintMulPermille / 1000 (float: скорость в [ebp-4] — float)
 
     P80_Stats g_stats = {};
 
@@ -84,9 +89,19 @@ namespace
             movzx edx, byte ptr [ecx+0A08Eh]        // состояние 186 — как сток
             test  edx, edx
             jg    Half186
+            movzx edx, word ptr [ecx+54E4h]         // статус хода из 4006 @+3 (CharMove пишет до вызова)
+            cmp   g_sprintOn, 0
+            je    CrouchChk
+            cmp   edx, g_sprintStatus
+            jne   CrouchChk
+            fld   dword ptr [ebp-4]                 // спринт: скорость (float) * множитель
+            fmul  dword ptr [g_sprintMul]
+            fstp  dword ptr [ebp-4]
+            lock inc dword ptr [g_stats.crouchHalved]   // (счётчик общий: P80_Stats не менялся)
+            jmp   dword ptr [g_pAfter]              // 0x558B53 — запись +0x54FE / рассылка 6071 уже с умноженной скоростью
+        CrouchChk:
             cmp   g_crouchOn, 0
             je    After
-            movzx edx, word ptr [ecx+54E4h]         // статус хода из 4006 @+3 (CharMove пишет до вызова)
             cmp   edx, g_crouchStatus
             jne   After
             lock inc dword ptr [g_stats.crouchHalved]
@@ -146,16 +161,23 @@ PatchResult P80_CrouchSpeedJumpRelay()
         Log::Line(L"    P80: RelayWhileMoving=%d негоден (вне 100..400 или особый код сервера 108/110/112/113/114/200/300/301) — рассылка в ходу выключена", relay);
         relay = 0;
     }
-    if (!crouch && relay == 0)
+    const bool sprint = Config::GetBool(kSec, L"SprintEnable", false);
+    int sprintMulPm   = Config::GetInt (kSec, L"SprintMulPermille", 1500);
+    if (sprintMulPm < 1000 || sprintMulPm > 2000)
     {
-        Log::Line(L"    P80: CrouchHalve=0 и RelayWhileMoving=0 — ставить нечего");
+        Log::Line(L"    P80: SprintMulPermille=%d вне 1000..2000 — взято 1500", sprintMulPm);
+        sprintMulPm = 1500;
+    }
+    if (!crouch && relay == 0 && !sprint)
+    {
+        Log::Line(L"    P80: CrouchHalve=0, RelayWhileMoving=0 и SprintEnable=0 — ставить нечего");
         return PatchResult::Disabled;
     }
 
     // ── сверка ВСЕХ площадок и соседей включённых мер ДО первой записи ──────
     Site check[10];
     int  n = 0;
-    if (crouch)
+    if (crouch || sprint)
     {
         check[n++] = { kSpeedSite,    kSpeedOrig,    sizeof(kSpeedOrig)    };
         check[n++] = { kSpeed112Site, kSpeed112Orig, sizeof(kSpeed112Orig) };
@@ -174,17 +196,24 @@ PatchResult P80_CrouchSpeedJumpRelay()
     if (!VerifyAllSites(L"P80", check, n)) { return PatchResult::Mismatch; }
 
     g_crouchOn     = crouch ? 1 : 0;
+    g_sprintOn     = sprint ? 1 : 0;
+    g_sprintStatus = 8;
+    g_sprintMul    = (float)sprintMulPm / 1000.0f;
     g_crouchStatus = status;
     g_relayCode    = relay;
     g_relayOn      = relay != 0 ? 1 : 0;
 
     // ── запись ──────────────────────────────────────────────────────────────
-    if (crouch)
+    if (crouch || sprint)
     {
         if (!Hook::WriteJmp(kSpeedSite, &SpeedTrampoline, sizeof(kSpeedOrig))) { return PatchResult::Failed; }
         Log::Line(L"    P80 CrouchHalve: RecalcMoveSpeed @0x%08X -> трамплин 0x%08X: статус хода CUser+0x54E4 == %d (4006 @+3) "
                   L"делит скорость на 2 стоковой веткой 0x%08X (как состояния 112/186, без двойного деления)",
                   kSpeedSite, (DWORD)&SpeedTrampoline, status, g_pHalf);
+    }
+    if (sprint)
+    {
+        Log::Line(L"    P80 Sprint: статус хода 4006 @+3 == 8 умножает скорость на %d/1000 (трамплин 0x%08X, до записи +0x54FE)", sprintMulPm, (DWORD)&SpeedTrampoline);
     }
     if (relay != 0)
     {
