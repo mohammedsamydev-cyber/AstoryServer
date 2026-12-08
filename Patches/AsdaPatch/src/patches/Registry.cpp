@@ -608,6 +608,8 @@ namespace
         { L"P129_ChatLog", L"журнал чата (все каналы клиента) и заглушка чата на срок (Mode=0 — только журнал)", P129_ChatLog },
         // P130: PK points, log-only stage (shadow points + decay + file; needs P44 DeathCancelExchange=1 for kill logging).
         { L"P130_PkPointsLog", L"PK points: log-only stage (no gameplay change)", P130_PkPointsLog },
+        // P131: PK stage 3 - send PK points to clients (opcode 6562, name colours). Needs P130 (points source). Mode=0: log only.
+        { L"P131_PkNameSync", L"PK stage 3: PK points sync to clients (name colours), needs P130", P131_PkNameSync },
         // ★ P22 (DBManager: старшая половина маски славы) ЖИВЁТ В ОТДЕЛЬНОЙ DLL.
         //   30.08.2026: попытка держать его здесь оказалась архитектурной ошибкой —
         //   эта DLL грузится в GameServer, и при подстановке её в DBManager она
